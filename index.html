@@ -1,3 +1,4 @@
+<!-- Ver.5.5 タイムをホールド・呼び出し。日本語表示のタイムを正しく保存 -->
 <!-- 2026.11.17 Ver.5.4 圏外・電波が弱い場所でも起動できるように（sw.js を追加。電波があれば最新版、なければ端末に保存した版で起動）。バージョン表示の横に圏外対応の状態をいつも表示（圏外OK／圏外OK・保存版／圏外×） -->
 <!-- /* 2026.11.13 nakaZ /* -->
 
@@ -203,6 +204,13 @@ body.kp-open { padding-bottom: 280px; }
 }
 
 /* 2026.07.30 追加: 100％未満の時オレンジ背景 */
+#holdActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+#holdActions button {
+    min-height: 44px; padding: 6px 12px; border: 1px solid #315377;
+    border-radius: 8px; background: #EDF4FC; color: #173C62; font: inherit;
+}
+#holdActions button:disabled { opacity: .5; }
+#holdStatus { margin-top: 4px; font-size: 14px; }
 #result.under-100 {
     background: #ff9800;
 }
@@ -269,7 +277,7 @@ th, td {
 <body>
 
 <!-- 2026.11.17 Ver.5.4 変更：バージョン表示を更新（旧：2026.11.13 入力をカンタンに　nakaZ　Ver.5.3）。横の #offlineState に圏外対応の状態が出る -->
-<h3><span class="sub-title">2026.11.17 圏外でも開ける　nakaZ　Ver.5.4<span id="offlineState"></span></span><br>「良く見える！モトジムTOP比」</h3>
+<h3><span class="sub-title">2026.11.22 タイムをホールド　nakaZ　Ver.5.5<span id="offlineState"></span></span><br>「良く見える！モトジムTOP比」</h3>
     
 
 <!-- 2026.11.13 変更：3つの入力欄とも inputmode="numeric" → "none"（標準キーボードを出さず、下の独自キーパッドで入力） -->
@@ -303,6 +311,11 @@ th, td {
 
 <div id="result">あなたの％: ---</div>
 <div id="onePercent"></div>
+<div id="holdActions">
+    <button type="button" id="holdTimes">ホールド</button>
+    <button type="button" id="restoreTimes" disabled>呼び出す</button>
+</div>
+<div id="holdStatus" role="status"></div>
 
 <table>
     <thead>
@@ -529,14 +542,14 @@ function timeInputToJapanese(raw){
 }
 
 function japaneseToTimeInput(raw){
-    const match=String(raw || '').match(/^(\\d+)分(\\d+)秒(\\d{1,3})$/);
+    const match=String(raw || '').match(/^(\d+)分(\d+)秒(\d{1,3})$/);
     if(!match) return raw;
     return `${match[1]}/${match[2]}/${match[3]}`;
 }
 
 /* 2026.11.13 修正：入力欄以外のタイム表示は「分・秒・ミリ秒」表記。入力時のみ「/」を使用 */
 function updateTimeInterpretation(inputId, outputId){
-    const raw=document.getElementById(inputId).value;
+    const raw=japaneseToTimeInput(document.getElementById(inputId).value);
     const parts=raw.split('/');
     const output=document.getElementById(outputId);
     if(parts.length!==3 || parts[1]==='' || parts[2]===''){
@@ -556,7 +569,7 @@ function updateTimeInterpretation(inputId, outputId){
 
 function setLegacyTime(prefix, formatted){
     // 「分/秒/ミリ秒」の3区分を、区分ごとに数値として読み取る
-    const parts=String(formatted || '').split('/');
+    const parts=japaneseToTimeInput(formatted).split('/');
     const minute=digitsOnly(parts[0] || '').slice(0,3);
     const second=digitsOnly(parts[1] || '').slice(0,2);
     const milli=digitsOnly(parts[2] || '').slice(0,3);
@@ -749,8 +762,60 @@ keypadEl.addEventListener('click',e=>{
     else keypadInsert(k);
 });
 
+const holdKey='gymkhana-calc.held-times.v1';
+const holdButton=document.getElementById('holdTimes');
+const restoreButton=document.getElementById('restoreTimes');
+const holdStatus=document.getElementById('holdStatus');
+
+function loadHeldTimes(){
+    try{
+        const held=JSON.parse(localStorage.getItem(holdKey));
+        return held && fieldOrder.every(id=>typeof held[id]==='string') ? held : null;
+    }catch(e){
+        return null;
+    }
+}
+
+function showHeldTimes(held, message){
+    restoreButton.disabled=!held;
+    holdStatus.textContent=held ? message+' '+timeInputToJapanese(held.myTimeInput) : message;
+}
+
+holdButton.addEventListener('click',()=>{
+    const held={};
+    fieldOrder.forEach(id=>{
+        const value=document.getElementById(id).value;
+        held[id]=id==='basePercentInput' ? value : japaneseToTimeInput(value);
+    });
+    if(!/^\d{0,3}\/(?:[0-5]?\d)\/\d{1,3}$/.test(held.myTimeInput)){
+        holdStatus.textContent='ホールドする自分のタイムを入力してください';
+        return;
+    }
+    try{
+        localStorage.setItem(holdKey,JSON.stringify(held));
+        showHeldTimes(held,'ホールドしました');
+    }catch(e){
+        holdStatus.textContent='この端末にホールドできませんでした';
+    }
+});
+
+restoreButton.addEventListener('click',()=>{
+    const held=loadHeldTimes();
+    if(!held){
+        showHeldTimes(null,'ホールドしたタイムが見つかりません');
+        return;
+    }
+    fieldOrder.forEach(id=>{
+        document.getElementById(id).value=id==='basePercentInput' ? held[id] : timeInputToJapanese(held[id]);
+    });
+    saveAndCalc();
+    showHeldTimes(held,'呼び出しました');
+});
+
 window.onload=()=>{
     loadCombinedInputs();
+    const held=loadHeldTimes();
+    if(held) showHeldTimes(held,'ホールド中');
 };
 
 /* 2026.11.13 修正：統合入力欄の値を直接ミリ秒へ変換する
