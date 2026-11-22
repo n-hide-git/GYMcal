@@ -1,3 +1,4 @@
+<!-- 2026.11.22 Ver.5.6 直近の入力3項目を自動保存・復元 -->
 <!-- Ver.5.5 タイムをホールド・呼び出し。日本語表示のタイムを正しく保存 -->
 <!-- 2026.11.17 Ver.5.4 圏外・電波が弱い場所でも起動できるように（sw.js を追加。電波があれば最新版、なければ端末に保存した版で起動）。バージョン表示の横に圏外対応の状態をいつも表示（圏外OK／圏外OK・保存版／圏外×） -->
 <!-- /* 2026.11.13 nakaZ /* -->
@@ -204,13 +205,6 @@ body.kp-open { padding-bottom: 280px; }
 }
 
 /* 2026.07.30 追加: 100％未満の時オレンジ背景 */
-#holdActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-#holdActions button {
-    min-height: 44px; padding: 6px 12px; border: 1px solid #315377;
-    border-radius: 8px; background: #EDF4FC; color: #173C62; font: inherit;
-}
-#holdActions button:disabled { opacity: .5; }
-#holdStatus { margin-top: 4px; font-size: 14px; }
 #result.under-100 {
     background: #ff9800;
 }
@@ -277,7 +271,7 @@ th, td {
 <body>
 
 <!-- 2026.11.17 Ver.5.4 変更：バージョン表示を更新（旧：2026.11.13 入力をカンタンに　nakaZ　Ver.5.3）。横の #offlineState に圏外対応の状態が出る -->
-<h3><span class="sub-title">2026.11.22 タイムをホールド　nakaZ　Ver.5.5<span id="offlineState"></span></span><br>「良く見える！モトジムTOP比」</h3>
+<h3><span class="sub-title">2026.11.22 入力を自動保存　nakaZ　Ver.5.6<span id="offlineState"></span></span><br>「良く見える！モトジムTOP比」</h3>
     
 
 <!-- 2026.11.13 変更：3つの入力欄とも inputmode="numeric" → "none"（標準キーボードを出さず、下の独自キーパッドで入力） -->
@@ -311,11 +305,7 @@ th, td {
 
 <div id="result">あなたの％: ---</div>
 <div id="onePercent"></div>
-<div id="holdActions">
-    <button type="button" id="holdTimes">ホールド</button>
-    <button type="button" id="restoreTimes" disabled>呼び出す</button>
-</div>
-<div id="holdStatus" role="status"></div>
+<div id="storageNotice" role="status" hidden>この端末に入力を保存できませんでした</div>
 
 <table>
     <thead>
@@ -476,11 +466,22 @@ function finishInput(){
     saveAndCalc();
 }
 
-/* 2026.11.13 変更：従来の保存キーをそのまま利用し、既存データとの互換性を維持 */
+const inputStorageKey='gymkhana-calc.latest-inputs.v1';
+
 function saveAndCalc(){
-    if(document.getElementById('topTimeInput')) syncCombinedToLegacy();
-    const ids=['topM','topS','topMs','baseP_int','baseP_dec','myM','myS','myMs'];
-    ids.forEach(id=>localStorage.setItem(id,document.getElementById(id).value));
+    syncCombinedToLegacy();
+    const inputs={};
+    fieldOrder.forEach(id=>{
+        const value=document.getElementById(id).value;
+        inputs[id]=id==='basePercentInput' ? value : japaneseToTimeInput(value);
+    });
+    const notice=document.getElementById('storageNotice');
+    try{
+        localStorage.setItem(inputStorageKey,JSON.stringify(inputs));
+        notice.hidden=true;
+    }catch(e){
+        notice.hidden=false;
+    }
     calculate();
 }
 
@@ -621,7 +622,6 @@ function onCombinedInput(el, kind){
         if(kind==='percent' && pos>=oldValue.length) newPos=el.value.length;
         try{ el.setSelectionRange(newPos,newPos); }catch(e){}
     }
-    syncCombinedToLegacy();
     saveAndCalc();
 }
 
@@ -632,7 +632,7 @@ function finalizeCombinedPercent(){
     const parts=el.value.split('.');
     const integer=digitsOnly(parts[0]).slice(0,3);
     let decimal=digitsOnly(parts[1] || '').slice(0,2);
-    if(!integer && !decimal){ el.value=''; syncCombinedToLegacy(); saveAndCalc(); return; }
+    if(!integer && !decimal){ el.value=''; saveAndCalc(); return; }
     const intValue=parseInt(integer || '0',10);
     if(integer.length<3 || intValue<100){
         el.value='100.00';
@@ -640,25 +640,55 @@ function finalizeCombinedPercent(){
         decimal=decimal.padEnd(2,'0');
         el.value=integer+'.'+decimal;
     }
-    syncCombinedToLegacy();
     saveAndCalc();
 }
 
-/* 2026.11.13 追加：旧localStorageデータを統合欄へ読み替える */
+function readStoredInputs(key){
+    try{
+        const data=JSON.parse(localStorage.getItem(key));
+        return data && fieldOrder.every(id=>typeof data[id]==='string') ? data : null;
+    }catch(e){
+        return null;
+    }
+}
+
+function readLegacyInputs(){
+    try{
+        const get=id=>localStorage.getItem(id) || '';
+        const time=prefix=>{
+            const parts=['M','S','Ms'].map(suffix=>get(prefix+suffix));
+            return parts.some(Boolean) ? parts.map((part,i)=>part.padStart(i===2 ? 3 : 2,'0')).join('/') : '';
+        };
+        const integer=get('baseP_int');
+        return {
+            topTimeInput:time('top'),
+            basePercentInput:integer ? integer+'.'+get('baseP_dec').padEnd(2,'0') : '',
+            myTimeInput:time('my')
+        };
+    }catch(e){
+        return null;
+    }
+}
+
 function loadCombinedInputs(){
-    const get=id=>localStorage.getItem(id) || '';
-    // 旧データは分1桁・秒2桁・ミリ秒3桁で保存されていたため、各要素を個別に桁合わせ
-    const top=[get('topM').padStart(2,'0'),get('topS').padStart(2,'0'),get('topMs').padStart(3,'0')].join('');
-    const mine=[get('myM').padStart(2,'0'),get('myS').padStart(2,'0'),get('myMs').padStart(3,'0')].join('');
-    const pInt=get('baseP_int'), pDec=get('baseP_dec');
-    document.getElementById('topTimeInput').value=(get('topM') || get('topS') || get('topMs')) ? [get('topM').padStart(2,'0'),get('topS').padStart(2,'0'),get('topMs').padStart(3,'0')].join('/') : '';
-    document.getElementById('myTimeInput').value=(get('myM') || get('myS') || get('myMs')) ? [get('myM').padStart(2,'0'),get('myS').padStart(2,'0'),get('myMs').padStart(3,'0')].join('/') : '';
-    document.getElementById('basePercentInput').value=pInt ? (pInt+'.'+String(pDec || '0').padEnd(2,'0')) : '';
+    let inputs=readStoredInputs(inputStorageKey);
+    if(!inputs){
+        const legacy=readLegacyInputs();
+        inputs=legacy && fieldOrder.some(id=>legacy[id])
+            ? legacy
+            : readStoredInputs('gymkhana-calc.held-times.v1');
+    }
+    if(inputs){
+        fieldOrder.forEach(id=>{
+            document.getElementById(id).value=inputs[id];
+        });
+    }
     syncCombinedToLegacy();
     calculate();
-    // 初期表示は日本語形式。編集のためにフォーカスすると「/」形式へ戻す
-    document.getElementById('topTimeInput').value=timeInputToJapanese(document.getElementById('topTimeInput').value);
-    document.getElementById('myTimeInput').value=timeInputToJapanese(document.getElementById('myTimeInput').value);
+    ['topTimeInput','myTimeInput'].forEach(id=>{
+        const field=document.getElementById(id);
+        field.value=timeInputToJapanese(field.value);
+    });
 }
 
 /* 2026.11.13 変更：統合欄をタップしたら全選択、Enterで次の欄へ移動 */
@@ -673,7 +703,7 @@ fieldOrder.forEach((id,index)=>{
     el.addEventListener('blur',()=>{
         if(id==='basePercentInput') finalizeCombinedPercent();
         else if(el.value){
-            syncCombinedToLegacy(); saveAndCalc();
+            saveAndCalc();
             el.value=timeInputToJapanese(el.value);
         }
     });
@@ -762,61 +792,7 @@ keypadEl.addEventListener('click',e=>{
     else keypadInsert(k);
 });
 
-const holdKey='gymkhana-calc.held-times.v1';
-const holdButton=document.getElementById('holdTimes');
-const restoreButton=document.getElementById('restoreTimes');
-const holdStatus=document.getElementById('holdStatus');
-
-function loadHeldTimes(){
-    try{
-        const held=JSON.parse(localStorage.getItem(holdKey));
-        return held && fieldOrder.every(id=>typeof held[id]==='string') ? held : null;
-    }catch(e){
-        return null;
-    }
-}
-
-function showHeldTimes(held, message){
-    restoreButton.disabled=!held;
-    holdStatus.textContent=held ? message+' '+timeInputToJapanese(held.myTimeInput) : message;
-}
-
-holdButton.addEventListener('click',()=>{
-    const held={};
-    fieldOrder.forEach(id=>{
-        const value=document.getElementById(id).value;
-        held[id]=id==='basePercentInput' ? value : japaneseToTimeInput(value);
-    });
-    if(!/^\d{0,3}\/(?:[0-5]?\d)\/\d{1,3}$/.test(held.myTimeInput)){
-        holdStatus.textContent='ホールドする自分のタイムを入力してください';
-        return;
-    }
-    try{
-        localStorage.setItem(holdKey,JSON.stringify(held));
-        showHeldTimes(held,'ホールドしました');
-    }catch(e){
-        holdStatus.textContent='この端末にホールドできませんでした';
-    }
-});
-
-restoreButton.addEventListener('click',()=>{
-    const held=loadHeldTimes();
-    if(!held){
-        showHeldTimes(null,'ホールドしたタイムが見つかりません');
-        return;
-    }
-    fieldOrder.forEach(id=>{
-        document.getElementById(id).value=id==='basePercentInput' ? held[id] : timeInputToJapanese(held[id]);
-    });
-    saveAndCalc();
-    showHeldTimes(held,'呼び出しました');
-});
-
-window.onload=()=>{
-    loadCombinedInputs();
-    const held=loadHeldTimes();
-    if(held) showHeldTimes(held,'ホールド中');
-};
+window.onload=loadCombinedInputs;
 
 /* 2026.11.13 修正：統合入力欄の値を直接ミリ秒へ変換する
    入力中の「分/秒/ミリ秒」と、フォーカスを外した後の「分・秒・ミリ秒」の両方に対応 */
