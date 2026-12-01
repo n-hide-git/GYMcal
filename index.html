@@ -273,7 +273,7 @@ th, td {
 <body>
 
 <!-- 2026.11.17 Ver.5.4 変更：バージョン表示を更新（旧：2026.11.13 入力をカンタンに　nakaZ　Ver.5.3）。横の #offlineState に圏外対応の状態が出る -->
-<h3><span class="sub-title">2026.12.01 TIME入力を改善　nakaZ　Ver.5.7<span id="offlineState"></span></span><br>「良く見える！モトジムTOP比」</h3>
+<h3><span class="sub-title">2026.12.01 ％設定の1桁修正　nakaZ　Ver.5.8<span id="offlineState"></span></span><br>「良く見える！モトジムTOP比」</h3>
     
 
 <!-- 2026.11.13 変更：3つの入力欄とも inputmode="numeric" → "none"（標準キーボードを出さず、下の独自キーパッドで入力） -->
@@ -609,9 +609,8 @@ function onCombinedInput(el, kind){
     const digitsBefore=digitsOnly(oldValue.slice(0,pos)).length;
     const formatted=(kind==='percent') ? formatPercentDigits(oldValue) : formatTimeDigits(oldValue);
     if(formatted!==oldValue) el.value=formatted;
-    // ％欄は自動挿入した「/」の後ろへカーソルを移動。
-    // タイム欄はユーザーが「/」を入力するため、通常はカーソル位置を変更しない。
-    if(kind==='percent' || formatted!==oldValue){
+    // 入力の整形で値が変わったときだけ、カーソル位置を補正する。
+    if(formatted!==oldValue){
         let newPos=0, count=0;
         if(digitsBefore>0){
             for(let i=0;i<el.value.length;i++){
@@ -693,14 +692,13 @@ function loadCombinedInputs(){
     });
 }
 
-/* フォーカス時は全選択し、TIME欄の再タップでカーソルを置けるようにする。 */
+/* フォーカス時は全選択し、再タップでカーソルを置けるようにする。 */
 fieldOrder.forEach(id=>{
     const el=document.getElementById(id);
     el.addEventListener('focus',()=>{
         if(id!=='basePercentInput') el.value=japaneseToTimeInput(el.value);
         setTimeout(()=>el.select(),0);
     });
-    if(id==='basePercentInput') el.addEventListener('click',()=>setTimeout(()=>el.select(),0));
     el.addEventListener('input',()=>onCombinedInput(el,id==='basePercentInput'?'percent':'time'));
     el.addEventListener('blur',()=>{
         if(id==='basePercentInput') finalizeCombinedPercent();
@@ -744,11 +742,12 @@ function keypadInsert(ch){
     if(!el) return;
     const start=el.selectionStart;
     let end=el.selectionEnd;
-    // TIME欄でカーソルの右に数字があれば、数字キー1回でその1桁を置き換える。
-    if(el.id!=='basePercentInput' && start===end && /^\d$/.test(ch) && /\d/.test(el.value.charAt(end))){
+    // カーソルの右に数字があれば、数字キー1回でその1桁を置き換える。
+    if(start===end && /^\d$/.test(ch) && /\d/.test(el.value.charAt(end))){
         end++;
         const updated=el.value.slice(0,start)+ch+el.value.slice(end);
-        if(formatTimeDigits(updated)!==updated) return;
+        const format=el.id==='basePercentInput' ? formatPercentDigits : formatTimeDigits;
+        if(format(updated)!==updated) return;
     }
     el.setRangeText(ch, start, end, 'end');
     el.dispatchEvent(new Event('input',{bubbles:true}));
